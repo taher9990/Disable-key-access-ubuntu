@@ -1,0 +1,96 @@
+cat > /root/setup-root-only-ssh.sh <<'EOF'
+#!/bin/bash
+set -e
+
+echo "=================================================="
+echo " Root-only SSH setup for Ubuntu 24"
+echo "=================================================="
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "ERROR: Please run this script as root."
+  echo "Example: sudo bash setup-root-only-ssh.sh"
+  exit 1
+fi
+
+echo
+echo "Step 1: Set root password"
+echo "You will be asked to enter the new root password."
+passwd root
+
+echo
+echo "Step 2: Backup current SSH configuration"
+BACKUP_DIR="/root/ssh-backup-$(date +%F-%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+
+cp -a /etc/ssh/sshd_config "$BACKUP_DIR/sshd_config.backup"
+
+if [ -d /etc/ssh/sshd_config.d ]; then
+  cp -a /etc/ssh/sshd_config.d "$BACKUP_DIR/sshd_config.d.backup"
+fi
+
+echo "Backup saved to: $BACKUP_DIR"
+
+echo
+echo "Step 3: Create clean SSH override configuration"
+
+cat > /etc/ssh/sshd_config.d/99-root-only.conf <<'CONFIG'
+# Root-only SSH access
+PermitRootLogin yes
+
+# Disable SSH key login
+PubkeyAuthentication no
+
+# Enable password-style login through PAM / keyboard-interactive
+KbdInteractiveAuthentication yes
+UsePAM yes
+
+# Keep direct password auth enabled for compatibility with SSH clients
+PasswordAuthentication yes
+
+# Allow only root to login through SSH
+AllowUsers root
+CONFIG
+
+echo
+echo "Step 4: Disable cloud-init SSH password override if present"
+
+if [ -f /etc/ssh/sshd_config.d/50-cloud-init.conf ]; then
+  sed -i 's/^[[:space:]]*PasswordAuthentication[[:space:]]\+no/PasswordAuthentication yes/i' /etc/ssh/sshd_config.d/50-cloud-init.conf
+fi
+
+echo
+echo "Step 5: Remove root authorized_keys to make sure key login is removed"
+
+rm -f /root/.ssh/authorized_keys
+
+echo
+echo "Step 6: Validate SSH configuration"
+
+sshd -t
+
+echo
+echo "Step 7: Restart SSH service"
+
+systemctl restart ssh.service
+
+echo
+echo "Step 8: Show effective SSH authentication configuration"
+
+sshd -T | grep -Ei "permitrootlogin|passwordauthentication|pubkeyauthentication|kbdinteractiveauthentication|usepam|allowusers|denyusers|authenticationmethods" || true
+
+echo
+echo "=================================================="
+echo " SSH root-only setup completed."
+echo " Test from another terminal before closing this session:"
+echo
+echo "   ssh root@SERVER_IP"
+echo
+echo " For PuTTY:"
+echo "   Host: SERVER_IP"
+echo "   Username: root"
+echo "   Authentication: password"
+echo "=================================================="
+EOF
+
+chmod +x /root/setup-root-only-ssh.sh
+bash /root/setup-root-only-ssh.sh
